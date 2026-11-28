@@ -25,7 +25,10 @@ const STATE = {
   stageBannerAt: 0,
 };
 const STAGE_NAMES = ['THE FARMYARD', 'THE BARN', 'THE KITCHEN'];
-const WIN_DISTANCE = 5000;
+const WIN_DISTANCE = 4500; // slightly shorter so a skilled run can actually finish before fatigue
+const COMBO_WINDOW = 1.2; // seconds between corn pickups to keep the combo alive
+let comboCount = 0;
+let comboTimer = 0;
 
 let world = createWorld();
 let player = createPlayer();
@@ -66,6 +69,7 @@ function loop(now) {
   } else if (STATE.mode === 'play') {
     updateWorld(world, dt);
     updatePlayer(player, dt);
+    if (comboTimer > 0) { comboTimer -= dt; if (comboTimer <= 0) comboCount = 0; }
 
     let hitThisFrame = false;
 
@@ -87,7 +91,10 @@ function loop(now) {
       const cb = { x: p.x - p.s * 0.5, y: p.y - p.s * 0.5, w: p.s, h: p.s };
       if (collideBox(pb.x, pb.y, pb.w, pb.h, cb.x, cb.y, cb.w, cb.h)) {
         p.taken = true;
-        STATE.score += 50;
+        // combo: pick up another corn within COMBO_WINDOW seconds and the bonus stacks
+        if (comboTimer > 0) comboCount += 1; else comboCount = 1;
+        comboTimer = COMBO_WINDOW;
+        STATE.score += 50 + comboCount * 10;
         sfx.corn();
       }
     }
