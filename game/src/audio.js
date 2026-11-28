@@ -109,6 +109,62 @@ export function caught() {
   });
 }
 
+// Golden drumstick power-up: upward arpeggio with shimmer
+export function powerup() {
+  if (muted) return;
+  const c = ensure(); if (!c) return;
+  const t = c.currentTime;
+  const notes = [523, 659, 784, 1047, 1319];
+  notes.forEach((f, i) => {
+    const o = c.createOscillator(); o.type = 'triangle';
+    const g = c.createGain();
+    o.frequency.setValueAtTime(f, t + i * 0.06);
+    env(g, t + i * 0.06, 0.005, 0.04, 0.3, 0.1, 0.35);
+    o.connect(g).connect(master);
+    o.start(t + i * 0.06); o.stop(t + i * 0.06 + 0.2);
+  });
+}
+
+// Background music: simple looping bass + arpeggio in A minor, Thanksgiving-ish folk feel
+let musicInterval = null;
+let musicStep = 0;
+export function startMusic() {
+  if (musicInterval) return;
+  const c = ensure(); if (!c) return;
+  const bass = [110, 110, 146.83, 130.81]; // A2, A2, D3, C3
+  const arp = [
+    [440, 523, 659, 523], // Am
+    [440, 523, 659, 523],
+    [587, 698, 880, 698], // Dm
+    [523, 659, 784, 659], // C
+  ];
+  const tick = () => {
+    if (muted || !ctx) return;
+    const t = ctx.currentTime;
+    const bar = Math.floor(musicStep / 4) % bass.length;
+    const beat = musicStep % 4;
+    // bass note on every beat
+    const bo = ctx.createOscillator(); bo.type = 'sine';
+    const bg = ctx.createGain();
+    bo.frequency.setValueAtTime(bass[bar], t);
+    env(bg, t, 0.01, 0.15, 0.4, 0.15, 0.2);
+    bo.connect(bg).connect(master);
+    bo.start(t); bo.stop(t + 0.5);
+    // arp on top
+    const ao = ctx.createOscillator(); ao.type = 'triangle';
+    const ag = ctx.createGain();
+    ao.frequency.setValueAtTime(arp[bar][beat], t);
+    env(ag, t, 0.005, 0.08, 0.3, 0.1, 0.08);
+    ao.connect(ag).connect(master);
+    ao.start(t); ao.stop(t + 0.25);
+    musicStep++;
+  };
+  musicInterval = setInterval(tick, 220);
+}
+export function stopMusic() {
+  if (musicInterval) { clearInterval(musicInterval); musicInterval = null; }
+}
+
 export function escape() {
   if (muted) return;
   const c = ensure(); if (!c) return;

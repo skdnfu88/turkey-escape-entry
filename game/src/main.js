@@ -3,7 +3,7 @@
 // hazards are falling carving knives, cast-iron ovens with teeth and hay bales.
 // Collect corn for score. Run 5000m to escape to the woods, or get caught and try again.
 
-import { updateWorld, drawWorld, createWorld, collideBox, WORLD_WIDTH, WORLD_HEIGHT, GROUND_Y } from './world.js';
+import { updateWorld, drawWorld, createWorld, collideBox, spawnBurst, WORLD_WIDTH, WORLD_HEIGHT, GROUND_Y } from './world.js';
 import { createPlayer, updatePlayer, drawPlayer, playerBox, hurtPlayer } from './player.js';
 import { createFarmer, updateFarmer, drawFarmerSprite } from './farmer.js';
 import { drawHud } from './hud.js';
@@ -53,6 +53,7 @@ function startGame() {
   STATE.mode = 'play';
   sfx.unlock();
   sfx.gobble();
+  sfx.startMusic();
 }
 
 function loop(now) {
@@ -81,7 +82,25 @@ function loop(now) {
       else if (h.kind === 'oven') hb = { x: h.x - h.w * 0.45, y: h.y - h.h * 0.4, w: h.w * 0.9, h: h.h * 0.8 };
       else hb = { x: h.x - h.w * 0.45, y: h.y - h.h * 0.45, w: h.w * 0.9, h: h.h * 0.9 };
       if (collideBox(pb.x, pb.y, pb.w, pb.h, hb.x, hb.y, hb.w, hb.h)) {
-        if (hurtPlayer(player)) hitThisFrame = true;
+        if (hurtPlayer(player)) {
+          hitThisFrame = true;
+          world.shake = 14;
+          spawnBurst(world, player.x, player.y + 20, '#e04030', 16, 260);
+        }
+      }
+    }
+
+    // collect golden drumstick power-up
+    for (const d of world.drumsticks) {
+      if (d.taken) continue;
+      const db = { x: d.x - d.s * 0.5, y: d.y - d.s * 0.5, w: d.s, h: d.s };
+      if (collideBox(pb.x, pb.y, pb.w, pb.h, db.x, db.y, db.w, db.h)) {
+        d.taken = true;
+        STATE.score += 250;
+        player.invuln = Math.max(player.invuln, 2.0);
+        farmer.closeness = Math.max(0, farmer.closeness - 0.25);
+        spawnBurst(world, d.x, d.y, '#ffe060', 24, 320);
+        sfx.powerup();
       }
     }
 
@@ -95,6 +114,7 @@ function loop(now) {
         if (comboTimer > 0) comboCount += 1; else comboCount = 1;
         comboTimer = COMBO_WINDOW;
         STATE.score += 50 + comboCount * 10;
+        spawnBurst(world, p.x, p.y, '#f5d848', 8, 160);
         sfx.corn();
       }
     }
@@ -115,11 +135,13 @@ function loop(now) {
     // lose
     if (player.lives <= 0 || farmer.closeness >= 1) {
       STATE.mode = 'caught';
+      sfx.stopMusic();
       sfx.caught();
     }
     // win
     if (STATE.distance >= WIN_DISTANCE) {
       STATE.mode = 'escaped';
+      sfx.stopMusic();
       sfx.escape();
     }
   } else if (STATE.mode === 'caught' || STATE.mode === 'escaped') {
@@ -129,11 +151,16 @@ function loop(now) {
   }
 
   // ----- draw -----
+  c.save();
+  if (world.shake > 0) {
+    c.translate((Math.random() - 0.5) * world.shake, (Math.random() - 0.5) * world.shake);
+  }
   drawWorld(c, world, t);
   drawFarmerSprite(c, farmer, t);
   if (STATE.mode === 'play' || STATE.mode === 'caught' || STATE.mode === 'escaped') {
     drawPlayer(c, player, t);
   }
+  c.restore();
 
   if (STATE.mode === 'play') {
     drawHud(c, WORLD_WIDTH, WORLD_HEIGHT, STATE, farmer, t);
