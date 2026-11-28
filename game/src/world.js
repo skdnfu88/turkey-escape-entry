@@ -1,124 +1,131 @@
-// The game's rules and state, with no drawing and no browser in it: the player's turkey, the
-// pool of falling knives and corn cobs, spawning, collisions, score, lives and level. step() advances
-// one fixed step and returns what happened as bit flags, so the caller can react without the
-// world knowing about screens or sound. Nothing here allocates after createWorld returns.
-import { KNIFE, CORN, FIELD, LEVEL, LIVES, PLAYER, POOL_SIZE } from './config.js';
+// World simulation: side-scrolling endless runner where the turkey runs right away from the farmer.
+// Lanes (ground + jumping), hazards (knives, ovens), pickups (corn), stage progression.
 
-export const KIND_KNIFE = 0;
-export const KIND_CORN = 1;
+import { drawBackground, drawCorn, drawKnife, drawOven, drawPumpkin, drawHayBale, drawDust } from './art.js';
 
-export const EVENT_HIT = 1;
-export const EVENT_CORN = 2;
-export const EVENT_OVER = 4;
+export const GROUND_Y = 0.78; // relative to canvas height
+export const WORLD_WIDTH = 1280;
+export const WORLD_HEIGHT = 720;
 
-function overlaps(a, b) {
-  return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+export function createWorld() {
+  return {
+    scroll: 0,
+    speed: 320, // px/s baseline
+    baseSpeed: 320,
+    distance: 0,
+    stage: 0,
+    stageDistance: [0, 1500, 3500], // meters-ish to reach stage
+    hazards: [], // {kind: 'oven'|'knife'|'hay', x, y, w, h, vx, vy, angle, caught}
+    pickups: [], // corn
+    pumpkins: [], // decor
+    dust: [],
+    nextHazardAt: 300,
+    nextPickupAt: 150,
+    nextPumpkinAt: 500,
+    knifeTimer: 0,
+  };
 }
 
-export function createWorld(random) {
-  const player = { x: 0, y: FIELD.groundY - PLAYER.height, width: PLAYER.width, height: PLAYER.height, invulnerable: 0 };
-  const items = [];
-  for (let index = 0; index < POOL_SIZE; index += 1) {
-    items.push({ active: false, kind: KIND_KNIFE, x: 0, y: 0, width: 0, height: 0, speed: 0 });
-  }
-  const state = { player, items, score: 0, lives: LIVES, level: 1, elapsed: 0, knifeTimer: 0, cornTimer: 0 };
+export function updateWorld(w, dt) {
+  // ramp speed over distance
+  w.speed = w.baseSpeed + Math.min(w.distance / 20, 220);
+  w.scroll += w.speed * dt;
+  w.distance += w.speed * dt * 0.01; // "meters"
 
-  function reset() {
-    player.x = (FIELD.width - player.width) / 2;
-    player.invulnerable = 0;
-    for (const item of items) item.active = false;
-    state.score = 0;
-    state.lives = LIVES;
-    state.level = 1;
-    state.elapsed = 0;
-    state.knifeTimer = KNIFE.interval;
-    state.cornTimer = CORN.interval;
+  // stage transitions
+  for (let i = w.stageDistance.length - 1; i >= 0; i--) {
+    if (w.distance >= w.stageDistance[i]) { w.stage = i; break; }
   }
 
-  function freeItem() {
-    for (let index = 0; index < items.length; index += 1) if (!items[index].active) return items[index];
-    return null;
-  }
-
-  function spawnKnife() {
-    const item = freeItem();
-    if (item === null) return;
-    item.active = true;
-    item.kind = KIND_KNIFE;
-    item.width = KNIFE.minWidth + random() * (KNIFE.maxWidth - KNIFE.minWidth);
-    item.height = KNIFE.height;
-    item.x = random() * (FIELD.width - item.width);
-    item.y = -item.height;
-    item.speed = KNIFE.speed + KNIFE.speedPerLevel * (state.level - 1) + random() * KNIFE.speedJitter;
-  }
-
-  function spawnCorn() {
-    const item = freeItem();
-    if (item === null) return;
-    item.active = true;
-    item.kind = KIND_CORN;
-    item.width = CORN.size;
-    item.height = CORN.size;
-    item.x = random() * (FIELD.width - item.width);
-    item.y = -item.height;
-    item.speed = CORN.speed + CORN.speedPerLevel * (state.level - 1);
-  }
-
-  function knifeInterval() {
-    return Math.max(KNIFE.minInterval, KNIFE.interval * KNIFE.intervalScale ** (state.level - 1));
-  }
-
-  /**
-   * One fixed step. `direction` is -1, 0 or 1 (left, still, right). With `harmless` set (the title
-   * screen's backdrop) things fall but nothing touches the player and nothing scores.
-   */
-  function step(dt, direction, harmless) {
-    let events = 0;
-    state.elapsed += dt;
-    state.level = Math.min(LEVEL.max, 1 + Math.floor(state.elapsed / LEVEL.seconds));
-
-    player.x = Math.min(FIELD.width - player.width, Math.max(0, player.x + direction * PLAYER.speed * dt));
-    if (player.invulnerable > 0) player.invulnerable = Math.max(0, player.invulnerable - dt);
-
-    state.knifeTimer -= dt;
-    if (state.knifeTimer <= 0) {
-      spawnKnife();
-      state.knifeTimer += knifeInterval();
+  // spawn hazards
+  if (w.scroll > w.nextHazardAt) {
+    const kind = Math.random();
+    const gy = WORLD_HEIGHT * GROUND_Y;
+    if (w.stage >= 2 && kind < 0.55) {
+      // oven on the ground
+      w.hazards.push({
+        kind: 'oven', x: WORLD_WIDTH + 80, y: gy - 40,
+        w: 90, h: 100, vx: 0, vy: 0, angle: 0,
+      });
+      w.nextHazardAt = w.scroll + 420 + Math.random() * 260;
+    } else if (kind < 0.35) {
+      // hay bale obstacle
+      w.hazards.push({
+        kind: 'hay', x: WORLD_WIDTH + 80, y: gy - 30,
+        w: 80, h: 70, vx: 0, vy: 0, angle: 0,
+      });
+      w.nextHazardAt = w.scroll + 360 + Math.random() * 300;
+    } else {
+      // falling knife
+      w.hazards.push({
+        kind: 'knife', x: WORLD_WIDTH + 100, y: -60,
+        w: 36, h: 90, vx: 0, vy: 240 + Math.random() * 160,
+        angle: Math.PI,
+      });
+      w.nextHazardAt = w.scroll + 260 + Math.random() * 220;
     }
-    state.cornTimer -= dt;
-    if (state.cornTimer <= 0) {
-      spawnCorn();
-      state.cornTimer += CORN.interval + random() * CORN.intervalJitter;
-    }
-
-    for (let index = 0; index < items.length; index += 1) {
-      const item = items[index];
-      if (!item.active) continue;
-      item.y += item.speed * dt;
-      if (item.y > FIELD.groundY) {
-        item.active = false;
-        if (item.kind === KIND_KNIFE && !harmless) state.score += KNIFE.dodgePoints;
-        continue;
-      }
-      if (harmless || !overlaps(item, player)) continue;
-      if (item.kind === KIND_CORN) {
-        item.active = false;
-        state.score += CORN.points;
-        events |= EVENT_CORN;
-      } else if (player.invulnerable === 0) {
-        item.active = false;
-        state.lives -= 1;
-        player.invulnerable = PLAYER.invulnerable;
-        events |= EVENT_HIT;
-        if (state.lives === 0) {
-          events |= EVENT_OVER;
-          break;
-        }
-      }
-    }
-    return events;
   }
 
-  reset();
-  return { state, reset, step };
+  // spawn corn pickups
+  if (w.scroll > w.nextPickupAt) {
+    const gy = WORLD_HEIGHT * GROUND_Y;
+    const low = Math.random() < 0.5;
+    w.pickups.push({
+      x: WORLD_WIDTH + 60,
+      y: low ? gy - 40 : gy - 160,
+      s: 44,
+      taken: false,
+    });
+    w.nextPickupAt = w.scroll + 180 + Math.random() * 220;
+  }
+
+  // decorative pumpkins
+  if (w.scroll > w.nextPumpkinAt && w.stage === 0) {
+    w.pumpkins.push({ x: WORLD_WIDTH + 100, y: WORLD_HEIGHT * GROUND_Y - 10, s: 50 });
+    w.nextPumpkinAt = w.scroll + 320 + Math.random() * 300;
+  }
+
+  // update hazards
+  for (const h of w.hazards) {
+    h.x -= w.speed * dt;
+    h.y += h.vy * dt;
+    if (h.kind === 'knife') {
+      h.angle += dt * 6;
+    }
+  }
+  for (const p of w.pickups) p.x -= w.speed * dt;
+  for (const p of w.pumpkins) p.x -= w.speed * dt;
+
+  // cull offscreen / ground-hit knives
+  w.hazards = w.hazards.filter((h) => {
+    if (h.x < -200) return false;
+    if (h.kind === 'knife' && h.y > WORLD_HEIGHT * GROUND_Y - 10) {
+      // leave a dust puff
+      w.dust.push({ x: h.x, y: WORLD_HEIGHT * GROUND_Y, r: 6, a: 0.6, vr: 24, va: 0.9 });
+      return false;
+    }
+    return true;
+  });
+  w.pickups = w.pickups.filter((p) => p.x > -60 && !p.taken);
+  w.pumpkins = w.pumpkins.filter((p) => p.x > -60);
+
+  // dust puffs
+  for (const d of w.dust) { d.r += d.vr * dt; d.a -= d.va * dt; }
+  w.dust = w.dust.filter((d) => d.a > 0);
+}
+
+export function drawWorld(c, w, t) {
+  drawBackground(c, WORLD_WIDTH, WORLD_HEIGHT, w.scroll, w.stage);
+  for (const p of w.pumpkins) drawPumpkin(c, p.x, p.y, p.s);
+  for (const h of w.hazards) {
+    if (h.kind === 'oven') drawOven(c, h.x, h.y, h.w, h.h, t);
+    else if (h.kind === 'knife') drawKnife(c, h.x, h.y, h.w, h.h, h.angle);
+    else if (h.kind === 'hay') drawHayBale(c, h.x, h.y, h.w, h.h);
+  }
+  for (const p of w.pickups) drawCorn(c, p.x, p.y, p.s, t);
+  for (const d of w.dust) drawDust(c, d.x, d.y, d.r, d.a);
+}
+
+export function collideBox(ax, ay, aw, ah, bx, by, bw, bh) {
+  return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
 }

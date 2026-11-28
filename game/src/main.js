@@ -1,134 +1,147 @@
-// Boot and the one loop: input is read every frame, the world advances in fixed 1/60 s steps
-// (several in a slow frame, none in a fast one), and the renderer paints what is there. The game
-// moves between four screens: title, play, paused and game over.
-//
-// ?seed=N fixes the falling pattern. ?shot=start|play|end (with &seed=N) stages that scene
-// instead of running the loop, paints it twice and sets window.__shotReady for a screenshot.
-import { BEST_KEY, LIVES, STEP } from './config.js';
-import { createRandom } from './random.js';
-import { createWorld, EVENT_HIT, EVENT_OVER } from './world.js';
-import { ACTION_CONFIRM, ACTION_PAUSE, createInput } from './input.js';
-import { createRenderer, SCREEN_OVER, SCREEN_PAUSED, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
-import { stageShot } from './shots.js';
+// Gobble Dash: A Thanksgiving Escape — entry for make.fun's turkey-run-game-01.
+// A 2D side-scrolling runner. Turkey (player) dashes right, farmer chases from behind,
+// hazards are falling carving knives, cast-iron ovens with teeth and hay bales.
+// Collect corn for score. Run 5000m to escape to the woods, or get caught and try again.
 
-/** The longest frame the loop catches up on; a longer stall (a hidden tab) is dropped, not replayed. */
-const MAX_FRAME = 0.25;
+import { updateWorld, drawWorld, createWorld, collideBox, WORLD_WIDTH, WORLD_HEIGHT, GROUND_Y } from './world.js';
+import { createPlayer, updatePlayer, drawPlayer, playerBox, hurtPlayer } from './player.js';
+import { createFarmer, updateFarmer, drawFarmerSprite } from './farmer.js';
+import { drawHud } from './hud.js';
+import { drawTitle, drawCaught, drawEscaped } from './screens.js';
+import { wasPressed, clearPressed, isDown } from './input.js';
+import * as sfx from './audio.js';
 
-const params = new URLSearchParams(window.location.search);
-const shot = params.get('shot');
-const seedParam = Number.parseInt(params.get('seed') ?? '', 10);
-const seed = Number.isInteger(seedParam) ? seedParam : Math.floor(Math.random() * 4294967296);
+const canvas = document.getElementById('screen');
+const c = canvas.getContext('2d');
+c.imageSmoothingEnabled = false;
 
-const canvas = document.getElementById('game');
-const status = document.getElementById('status');
-const world = createWorld(createRandom(seed));
-const renderer = createRenderer(canvas);
+const STATE = {
+  mode: 'title', // title | play | caught | escaped
+  score: 0,
+  distance: 0,
+  lives: 3,
+  stage: 0,
+  stageName: 'THE FARMYARD',
+  stageBannerAt: 0,
+};
+const STAGE_NAMES = ['THE FARMYARD', 'THE BARN', 'THE KITCHEN'];
+const WIN_DISTANCE = 5000;
 
-function readBest() {
-  try {
-    return Number.parseInt(window.localStorage.getItem(BEST_KEY) ?? '0', 10) || 0;
-  } catch {
-    return 0;
-  }
+let world = createWorld();
+let player = createPlayer();
+let farmer = createFarmer();
+let last = performance.now();
+let t = 0;
+
+function resetGame() {
+  world = createWorld();
+  player = createPlayer();
+  farmer = createFarmer();
+  STATE.score = 0;
+  STATE.distance = 0;
+  STATE.lives = player.lives;
+  STATE.stage = 0;
+  STATE.stageName = STAGE_NAMES[0];
+  STATE.stageBannerAt = t;
 }
 
-function saveBest(value) {
-  try {
-    window.localStorage.setItem(BEST_KEY, String(value));
-  } catch {
-    // Storage can be off (private windows): the best score then lasts this visit only.
-  }
+function startGame() {
+  resetGame();
+  STATE.mode = 'play';
+  sfx.unlock();
+  sfx.gobble();
 }
 
-function runShot(name) {
-  const scene = stageShot(name, world);
-  let painted = 0;
-  function paint() {
-    renderer.draw(world.state, scene.screen, scene.best);
-    painted += 1;
-    if (painted < 2) requestAnimationFrame(paint);
-    else window.__shotReady = true;
-  }
-  requestAnimationFrame(paint);
-}
+function loop(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  t += dt;
 
-function runGame() {
-  const input = createInput(canvas);
-  let screen = SCREEN_TITLE;
-  let best = readBest();
-  let accumulator = 0;
-  let last = performance.now();
+  // global input
+  if (wasPressed('m')) sfx.setMuted(!sfx.isMuted());
+  if (wasPressed('escape')) STATE.mode = 'title';
 
-  // Screen readers (and anyone watching the page's text) hear the screen changes and each hit.
-  function announce(message) {
-    status.textContent = message;
-  }
+  if (STATE.mode === 'title') {
+    if (wasPressed(' ', 'spacebar', 'enter')) startGame();
+  } else if (STATE.mode === 'play') {
+    updateWorld(world, dt);
+    updatePlayer(player, dt);
 
-  function startGame() {
-    world.reset();
-    accumulator = 0;
-    screen = SCREEN_PLAY;
-    announce(`Playing. ${LIVES} lives.`);
-  }
+    let hitThisFrame = false;
 
-  function endGame() {
-    screen = SCREEN_OVER;
-    if (world.state.score > best) {
-      best = world.state.score;
-      saveBest(best);
-    }
-    announce(`Game over. Score ${world.state.score}. Best ${best}.`);
-  }
-
-  function handleActions() {
-    const actions = input.takeActions();
-    if (actions & ACTION_CONFIRM && (screen === SCREEN_TITLE || screen === SCREEN_OVER)) startGame();
-    else if (actions & ACTION_PAUSE && screen === SCREEN_PLAY) {
-      screen = SCREEN_PAUSED;
-      announce('Paused.');
-    } else if (actions & (ACTION_PAUSE | ACTION_CONFIRM) && screen === SCREEN_PAUSED) {
-      screen = SCREEN_PLAY;
-      announce('Playing.');
-    }
-  }
-
-  function step() {
-    if (screen === SCREEN_TITLE) {
-      world.step(STEP, 0, true);
-      return;
-    }
-    const events = world.step(STEP, input.direction(), false);
-    if (events & EVENT_OVER) endGame();
-    else if (events & EVENT_HIT) announce(world.state.lives === 1 ? 'Hit. 1 life left.' : `Hit. ${world.state.lives} lives left.`);
-  }
-
-  function frame(now) {
-    requestAnimationFrame(frame);
-    accumulator += Math.min((now - last) / 1000, MAX_FRAME);
-    last = now;
-    handleActions();
-    if (screen === SCREEN_TITLE || screen === SCREEN_PLAY) {
-      while (accumulator >= STEP && (screen === SCREEN_TITLE || screen === SCREEN_PLAY)) {
-        step();
-        accumulator -= STEP;
+    // collisions with hazards
+    const pb = playerBox(player);
+    for (const h of world.hazards) {
+      let hb;
+      if (h.kind === 'knife') hb = { x: h.x - h.w * 0.3, y: h.y - h.h * 0.1, w: h.w * 0.6, h: h.h * 0.8 };
+      else if (h.kind === 'oven') hb = { x: h.x - h.w * 0.45, y: h.y - h.h * 0.4, w: h.w * 0.9, h: h.h * 0.8 };
+      else hb = { x: h.x - h.w * 0.45, y: h.y - h.h * 0.45, w: h.w * 0.9, h: h.h * 0.9 };
+      if (collideBox(pb.x, pb.y, pb.w, pb.h, hb.x, hb.y, hb.w, hb.h)) {
+        if (hurtPlayer(player)) hitThisFrame = true;
       }
-    } else {
-      accumulator = 0;
     }
-    renderer.draw(world.state, screen, best);
+
+    // collect corn
+    for (const p of world.pickups) {
+      if (p.taken) continue;
+      const cb = { x: p.x - p.s * 0.5, y: p.y - p.s * 0.5, w: p.s, h: p.s };
+      if (collideBox(pb.x, pb.y, pb.w, pb.h, cb.x, cb.y, cb.w, cb.h)) {
+        p.taken = true;
+        STATE.score += 50;
+        sfx.corn();
+      }
+    }
+
+    // farmer
+    updateFarmer(farmer, player, dt, world.speed, hitThisFrame);
+
+    // sync state
+    STATE.score += Math.floor(world.speed * dt * 0.1);
+    STATE.distance = world.distance;
+    STATE.lives = player.lives;
+    if (STATE.stage !== world.stage) {
+      STATE.stage = world.stage;
+      STATE.stageName = STAGE_NAMES[world.stage] || STATE.stageName;
+      STATE.stageBannerAt = t;
+    }
+
+    // lose
+    if (player.lives <= 0 || farmer.closeness >= 1) {
+      STATE.mode = 'caught';
+      sfx.caught();
+    }
+    // win
+    if (STATE.distance >= WIN_DISTANCE) {
+      STATE.mode = 'escaped';
+      sfx.escape();
+    }
+  } else if (STATE.mode === 'caught' || STATE.mode === 'escaped') {
+    // keep world softly scrolling for ambience
+    updateWorld(world, dt * 0.2);
+    if (wasPressed(' ', 'spacebar', 'enter')) startGame();
   }
 
-  // Leaving the tab pauses a running game rather than letting knives fall unseen.
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden && screen === SCREEN_PLAY) {
-      screen = SCREEN_PAUSED;
-      announce('Paused.');
-    }
-  });
+  // ----- draw -----
+  drawWorld(c, world, t);
+  drawFarmerSprite(c, farmer, t);
+  if (STATE.mode === 'play' || STATE.mode === 'caught' || STATE.mode === 'escaped') {
+    drawPlayer(c, player, t);
+  }
 
-  announce('Turkey Dodge. Press Space or click to start.');
-  requestAnimationFrame(frame);
+  if (STATE.mode === 'play') {
+    drawHud(c, WORLD_WIDTH, WORLD_HEIGHT, STATE, farmer, t);
+  } else if (STATE.mode === 'title') {
+    drawTitle(c, WORLD_WIDTH, WORLD_HEIGHT, t);
+  } else if (STATE.mode === 'caught') {
+    drawHud(c, WORLD_WIDTH, WORLD_HEIGHT, STATE, farmer, t);
+    drawCaught(c, WORLD_WIDTH, WORLD_HEIGHT, t, STATE.score, STATE.distance);
+  } else if (STATE.mode === 'escaped') {
+    drawHud(c, WORLD_WIDTH, WORLD_HEIGHT, STATE, farmer, t);
+    drawEscaped(c, WORLD_WIDTH, WORLD_HEIGHT, t, STATE.score, STATE.distance);
+  }
+
+  clearPressed();
+  requestAnimationFrame(loop);
 }
 
-if (shot) runShot(shot);
-else runGame();
+requestAnimationFrame(loop);
