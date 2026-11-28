@@ -52,6 +52,19 @@ export function updateWorld(w, dt) {
         w: 90, h: 100, vx: 0, vy: 0, angle: 0,
       });
       w.nextHazardAt = w.scroll + 420 + Math.random() * 260;
+    } else if (w.stage >= 2 && kind < 0.75) {
+      // boss kitchen: twin knives falling together
+      w.hazards.push({
+        kind: 'knife', x: WORLD_WIDTH + 60, y: -80,
+        w: 36, h: 90, vx: 0, vy: 300 + Math.random() * 120,
+        angle: Math.PI,
+      });
+      w.hazards.push({
+        kind: 'knife', x: WORLD_WIDTH + 200, y: -140,
+        w: 36, h: 90, vx: 0, vy: 280 + Math.random() * 140,
+        angle: Math.PI,
+      });
+      w.nextHazardAt = w.scroll + 320 + Math.random() * 180;
     } else if (kind < 0.35) {
       // hay bale obstacle
       w.hazards.push({

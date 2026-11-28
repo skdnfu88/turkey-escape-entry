@@ -126,6 +126,7 @@ function loop(now) {
     STATE.score += Math.floor(world.speed * dt * 0.1);
     STATE.distance = world.distance;
     STATE.lives = player.lives;
+    STATE.comboCount = comboCount;
     if (STATE.stage !== world.stage) {
       STATE.stage = world.stage;
       STATE.stageName = STAGE_NAMES[world.stage] || STATE.stageName;

@@ -1,6 +1,18 @@
 // Head-up display: score, distance, lives, farmer-closeness meter, stage banner.
 
 export function drawHud(c, w, h, state, farmer, t) {
+  // combo indicator — floats near bottom when a combo is active
+  if (state.comboCount && state.comboCount >= 2) {
+    c.save();
+    c.textAlign = 'center';
+    const pulse = 1 + Math.sin(t * 20) * 0.08;
+    c.font = `bold ${Math.floor(42 * pulse)}px "Courier New", monospace`;
+    c.fillStyle = '#2a1408';
+    c.fillText(`x${state.comboCount} COMBO!`, w / 2 + 4, h - 54);
+    c.fillStyle = '#ffe060';
+    c.fillText(`x${state.comboCount} COMBO!`, w / 2, h - 58);
+    c.restore();
+  }
   // top-left panel
   c.save();
   c.fillStyle = 'rgba(20, 10, 4, 0.72)';
